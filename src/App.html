@@ -1,0 +1,402 @@
+<script>
+/* ============================================================
+   Import WMS — App Core (API, Router, Komponen, Dashboard)
+   ============================================================ */
+const SW_URL = window.WMS_SW_URL || '?sw'; // PWA demo: sw.js; GAS: endpoint service worker
+
+/* ---------- API layer (google.script.run + token sesi) ---------- */
+const Api = {
+  call(fn, ...args) {
+    const noAuth = ['login', 'setupAwal'];
+    const token = sessionStorage.getItem('wms_token') || '';
+    const payload = noAuth.includes(fn) ? args : [token, ...args];
+    return new Promise((resolve, reject) => {
+      if (typeof google !== 'undefined' && google.script && google.script.run) {
+        google.script.run
+          .withSuccessHandler(resolve)
+          .withFailureHandler(err => reject(new Error(err && err.message ? err.message : String(err))))
+          [fn](...payload);
+      } else if (typeof window.wmsDemoCall === 'function') {
+        Promise.resolve().then(() => window.wmsDemoCall(fn, payload)).then(resolve, reject);
+      } else if (typeof window.WMS_API_BASE === 'string') {
+        fetch(window.WMS_API_BASE + '/api/pwa/' + encodeURIComponent(fn), {
+          method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({args:payload})
+        }).then(async response => {
+          const body = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(body.error || ('API error ' + response.status));
+          return body.result;
+        }).then(resolve, reject);
+      } else {
+        reject(new Error('API tidak tersedia. Jalankan melalui Google Apps Script atau PWA Cloud.'));
+      }
+    });
+  }
+};
+
+/* ---------- Helpers ---------- */
+const $  = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtNum = n => Number(n || 0).toLocaleString('id-ID');
+const fmtRp  = n => 'Rp ' + Number(n || 0).toLocaleString('id-ID');
+const fmtDate = d => d ? new Date(d).toLocaleDateString('id-ID', {day:'2-digit', month:'short', year:'numeric'}) : '-';
+const fmtDateTime = d => d ? new Date(d).toLocaleString('id-ID', {day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'}) : '-';
+const todayISO = () => { const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+const uid = () => {
+  const c = window.crypto || window.msCrypto;
+  if (c && typeof c.randomUUID === 'function') return 'wms_' + c.randomUUID();
+  if (c && typeof c.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16); c.getRandomValues(bytes);
+    return 'wms_' + Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+  }
+  return 'wms_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 14) + Math.random().toString(36).slice(2, 14);
+};
+const num = v => { const n = parseFloat(String(v).replace(/[^0-9.\-]/g, '')); return isNaN(n) ? 0 : n; };
+
+let SESSION = null;
+let DASHBOARD_INFLIGHT = null;
+function getDashboardSnapshot_() {
+  if (!DASHBOARD_INFLIGHT) DASHBOARD_INFLIGHT = Api.call('getDashboard').finally(() => { DASHBOARD_INFLIGHT = null; });
+  return DASHBOARD_INFLIGHT;
+}
+const can = roles => SESSION && (roles.includes('*') || roles.includes(SESSION.role));
+
+function toast(msg, type) {
+  const t = document.createElement('div');
+  t.className = 'toast' + (type === 'error' ? ' error' : '');
+  t.textContent = msg;
+  $('#toastRoot').appendChild(t);
+  setTimeout(() => t.remove(), 3800);
+}
+function confirmBox(msg) {
+  return Promise.resolve(window.confirm(msg));
+}
+function openModal(opts) {
+  closeModal();
+  const root = $('#modalRoot');
+  root.innerHTML =
+    '<div class="modal-back"><div class="modal' + (opts.wide ? ' wide' : '') + '">' +
+      '<div class="modal-head"><h3>' + esc(opts.title) + '</h3><button class="icon-btn" data-close>✕</button></div>' +
+      '<div class="modal-body">' + opts.body + '</div>' +
+      '<div class="modal-foot"><button class="btn" data-close>Batal</button>' +
+      '<button class="btn btn-primary" data-save>' + esc(opts.saveText || 'Simpan') + '</button></div>' +
+    '</div></div>';
+  $$('[data-close]', root).forEach(b => b.addEventListener('click', closeModal));
+  $('[data-save]', root).addEventListener('click', async () => {
+    const btn = $('[data-save]', root);
+    btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Menyimpan…';
+    try { await opts.onSave(); } catch (e) { toast(e.message, 'error'); btn.disabled = false; btn.textContent = opts.saveText || 'Simpan'; }
+  });
+}
+function closeModal() { $('#modalRoot').innerHTML = ''; }
+
+function badge(status) {
+  const map = {
+    'Draft':'b-gray','Confirmed':'b-blue','Partial':'b-amber','Received':'b-green','Cancelled':'b-red',
+    'In Transit':'b-sky','Arrived':'b-blue','Customs':'b-violet','Completed':'b-green','Posted':'b-green',
+    'Pending':'b-amber','Approved':'b-green','Rejected':'b-red','Active':'b-green','Nonaktif':'b-gray',
+    'Lolos':'b-green','Rusak':'b-red','Ditolak':'b-gray','Menunggu QC':'b-amber'
+  };
+  return '<span class="badge ' + (map[status] || 'b-gray') + '">' + esc(status) + '</span>';
+}
+function loadingHTML(txt) { return '<div class="loading"><span class="spinner"></span><br/>' + esc(txt || 'Memuat data…') + '</div>'; }
+
+/* ---------- Tabel generik: pencarian + pagination + aksi ---------- */
+function mountTable(container, cfg) {
+  const state = { q: '', page: 1, pageSize: cfg.pageSize || 10 };
+  function filtered() {
+    const q = state.q.trim().toLowerCase();
+    if (!q) return cfg.rows;
+    return cfg.rows.filter(r => cfg.searchKeys.some(k => String(r[k] == null ? '' : r[k]).toLowerCase().includes(q)));
+  }
+  function render() {
+    const rows = filtered();
+    const pages = Math.max(1, Math.ceil(rows.length / state.pageSize));
+    if (state.page > pages) state.page = pages;
+    const slice = rows.slice((state.page - 1) * state.pageSize, state.page * state.pageSize);
+    let html = '<div class="table-wrap"><table><thead><tr>';
+    cfg.columns.forEach(c => { html += '<th' + (c.num ? ' class="num"' : '') + '>' + esc(c.label) + '</th>'; });
+    if (cfg.actions) html += '<th style="text-align:right">Aksi</th>';
+    html += '</tr></thead><tbody>';
+    if (!slice.length) html += '<tr><td colspan="' + (cfg.columns.length + (cfg.actions ? 1 : 0)) + '"><div class="empty"><span class="big">📭</span>Tidak ada data.</div></td></tr>';
+    slice.forEach(r => {
+      html += '<tr>';
+      cfg.columns.forEach(c => { html += '<td' + (c.num ? ' class="num"' : '') + '>' + (c.render ? c.render(r) : esc(r[c.key])) + '</td>'; });
+      if (cfg.actions) {
+        html += '<td><div class="row-actions">';
+        cfg.actions.forEach((a, i) => {
+          if (a.visible && !a.visible(r)) return;
+          html += '<button class="btn btn-sm ' + (a.cls || '') + '" data-act="' + i + '">' + esc(a.label) + '</button>';
+        });
+        html += '</div></td>';
+      }
+      html += '</tr>';
+    });
+    html += '</tbody></table></div>';
+    html += '<div class="pager"><span>' + rows.length + ' data · halaman ' + state.page + '/' + pages + '</span>' +
+      '<button class="btn btn-sm" data-pg="-1" ' + (state.page <= 1 ? 'disabled' : '') + '>‹</button>' +
+      '<button class="btn btn-sm" data-pg="1" ' + (state.page >= pages ? 'disabled' : '') + '>›</button></div>';
+    container.innerHTML = html;
+    const search = $('#tblSearch', container.parentElement);
+    if (search && !search.dataset.bound) {
+      search.dataset.bound = '1';
+      search.addEventListener('input', () => { state.q = search.value; state.page = 1; render(); });
+    }
+    $$('[data-pg]', container).forEach(b => b.addEventListener('click', () => { state.page += Number(b.dataset.pg); render(); }));
+    if (cfg.actions) $$('[data-act]', container).forEach(b => b.addEventListener('click', () => {
+      const tr = b.closest('tr'); const idx = Array.from(tr.parentElement.children).indexOf(tr);
+      const row = slice[idx];
+      cfg.actions[Number(b.dataset.act)].onClick(row);
+    }));
+  }
+  render();
+  return { refresh: render };
+}
+
+/* ---------- Form helper ---------- */
+function fieldHTML(f) {
+  const req = f.required ? ' required' : '';
+  const dis = f.disabled ? ' disabled' : '';
+  let input = '';
+  if (f.type === 'select') {
+    input = '<select id="f_' + f.key + '"' + req + dis + '>' +
+      (f.placeholder !== false ? '<option value="">— Pilih —</option>' : '') +
+      (f.options || []).map(o => '<option value="' + esc(o.value) + '"' + (String(o.value) === String(f.value == null ? '' : f.value) ? ' selected' : '') + '>' + esc(o.label) + '</option>').join('') + '</select>';
+  } else if (f.type === 'textarea') {
+    input = '<textarea id="f_' + f.key + '" rows="3"' + req + dis + '>' + esc(f.value || '') + '</textarea>';
+  } else {
+    input = '<input id="f_' + f.key + '" type="' + (f.type || 'text') + '" value="' + esc(f.value == null ? '' : f.value) + '" placeholder="' + esc(f.placeholder || '') + '"' + req + dis + (f.step ? ' step="' + f.step + '"' : '') + '/>';
+  }
+  return '<label class="field" data-field="' + f.key + '"><span>' + esc(f.label) + (f.required ? ' *' : '') + '</span>' + input + '<span class="err">' + esc(f.error || 'Wajib diisi.') + '</span></label>';
+}
+function collectForm(fields) {
+  const data = {};
+  fields.forEach(f => {
+    const el = $('#f_' + f.key);
+    if (!el) return;
+    let v = el.value;
+    if (f.type === 'number') v = num(v);
+    data[f.key] = v;
+    const wrap = el.closest('.field');
+    const bad = f.required && (v === '' || v == null || (typeof v === 'string' && !v.trim()));
+    if (wrap) wrap.classList.toggle('invalid', !!bad);
+  });
+  return data;
+}
+function validateForm(fields, data) {
+  let ok = true;
+  fields.forEach(f => {
+    if (f.required && (data[f.key] === '' || data[f.key] == null || (typeof data[f.key] === 'string' && !data[f.key].trim()))) ok = false;
+  });
+  if (!ok) throw new Error('Periksa kembali kolom bertanda *.');
+  return data;
+}
+function simpleFormModal(title, fields, onSubmit, wide) {
+  const body = '<div class="' + (fields.some(f => f.half) ? 'form-row' : '') + '">' +
+    fields.map(f => fieldHTML(f)).join('') + '</div>';
+  openModal({
+    title, body, wide: !!wide, saveText: 'Simpan',
+    onSave: async () => { const d = validateForm(fields, collectForm(fields)); await onSubmit(d); closeModal(); }
+  });
+}
+
+/* ---------- Auth ---------- */
+async function boot() {
+  const token = sessionStorage.getItem('wms_token');
+  if (token) {
+    try { SESSION = await Api.call('getSession'); } catch (e) { SESSION = null; }
+  }
+  if (SESSION) enterApp(); else showLogin();
+  if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register(SW_URL).catch(() => {}); } catch (e) {} }
+}
+function showLogin() { $('#loginView').classList.remove('hidden'); $('#appView').classList.add('hidden'); }
+function enterApp() {
+  $('#loginView').classList.add('hidden');
+  $('#appView').classList.remove('hidden');
+  buildNav();
+  $('#userChip').innerHTML =
+    '<span class="avatar">' + esc((SESSION.name || SESSION.username || '?').slice(0, 1).toUpperCase()) + '</span>' +
+    '<span><span class="uname">' + esc(SESSION.name) + '</span><br/><span class="urole">' + esc(SESSION.role) + '</span></span>' +
+    '<button id="btnLogout">Keluar</button>';
+  $('#btnLogout').addEventListener('click', doLogout);
+  $('#btnMenu').addEventListener('click', () => { $('#sidebar').classList.toggle('open'); $('#scrim').classList.toggle('show'); });
+  $('#scrim').addEventListener('click', () => { $('#sidebar').classList.remove('open'); $('#scrim').classList.remove('show'); });
+  $('#btnNotif').addEventListener('click', () => { location.hash = '#/inventory'; });
+  refreshNotif();
+  route();
+}
+async function refreshNotif() {
+  try {
+    const d = await getDashboardSnapshot_();
+    const n = (d.lowStock || []).length;
+    $('#notifDot').classList.toggle('hidden', !n);
+    $('#btnNotif').title = n ? n + ' SKU mencapai stok minimum' : 'Stok aman';
+  } catch (e) {}
+}
+async function doLogin(e) {
+  e.preventDefault();
+  const btn = $('#btnLogin');
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Memproses…';
+  try {
+    const res = await Api.call('login', $('#loginUser').value.trim(), $('#loginPass').value);
+    sessionStorage.setItem('wms_token', res.token);
+    SESSION = res.user;
+    toast('Selamat datang, ' + SESSION.name + '!');
+    enterApp();
+  } catch (err) { toast(err.message, 'error'); }
+  btn.disabled = false; btn.textContent = 'Masuk ke Sistem';
+}
+async function doLogout() {
+  try { await Api.call('logout'); } catch (e) {}
+  sessionStorage.removeItem('wms_token');
+  SESSION = null;
+  location.hash = '';
+  showLogin();
+}
+
+/* ---------- Navigasi & Router ---------- */
+const MENU = [
+  { section: 'Utama' },
+  { path: '/dashboard', icon: '🏠', label: 'Dashboard', roles: ['*'] },
+  { section: 'Master Data' },
+  { path: '/products', icon: '📦', label: 'Produk / SKU', roles: ['*'] },
+  { path: '/categories', icon: '🏷️', label: 'Kategori', roles: ['*'] },
+  { path: '/units', icon: '⚖️', label: 'Satuan', roles: ['*'] },
+  { path: '/suppliers', icon: '🏭', label: 'Supplier', roles: ['*'] },
+  { path: '/locations', icon: '🗄️', label: 'Lokasi Gudang', roles: ['*'] },
+  { section: 'Transaksi' },
+  { path: '/pos', icon: '🧾', label: 'Purchase Order', roles: ['Admin', 'Supervisor', 'Staff Gudang'] },
+  { path: '/shipments', icon: '🚢', label: 'Import Shipment', roles: ['Admin', 'Supervisor', 'Staff Gudang'] },
+  { path: '/grs', icon: '📥', label: 'Goods Receipt & QC', roles: ['Admin', 'Supervisor', 'Staff Gudang', 'QC'] },
+  { path: '/stockouts', icon: '📤', label: 'Stock Out', roles: ['Admin', 'Supervisor', 'Staff Gudang'] },
+  { path: '/opnames', icon: '🔎', label: 'Stock Opname', roles: ['Admin', 'Supervisor', 'Staff Gudang'] },
+  { path: '/adjustments', icon: '⚙️', label: 'Adjustment', roles: ['Admin', 'Supervisor'] },
+  { section: 'Inventory' },
+  { path: '/inventory', icon: '🏬', label: 'Stok Gudang', roles: ['*'] },
+  { path: '/stockcard', icon: '📒', label: 'Kartu Stok', roles: ['*'] },
+  { section: 'Laporan & Admin' },
+  { path: '/reports', icon: '📊', label: 'Laporan', roles: ['*'] },
+  { path: '/users', icon: '👥', label: 'Pengguna & Hak Akses', roles: ['Admin'] }
+];
+const ROUTES = {
+  '/dashboard':   { title: 'Dashboard', render: c => renderDashboard(c) },
+  '/products':    { title: 'Master Produk / SKU', render: c => renderProducts(c) },
+  '/categories':  { title: 'Master Kategori', render: c => renderCategories(c) },
+  '/units':       { title: 'Master Satuan', render: c => renderUnits(c) },
+  '/suppliers':   { title: 'Master Supplier', render: c => renderSuppliers(c) },
+  '/locations':   { title: 'Master Lokasi Gudang', render: c => renderLocations(c) },
+  '/pos':         { title: 'Purchase Order', render: c => renderPOs(c) },
+  '/shipments':   { title: 'Import Shipment', render: c => renderShipments(c) },
+  '/grs':         { title: 'Goods Receipt & QC', render: c => renderGRs(c) },
+  '/stockouts':   { title: 'Stock Out (Pengeluaran)', render: c => renderStockOuts(c) },
+  '/opnames':     { title: 'Stock Opname', render: c => renderOpnames(c) },
+  '/adjustments': { title: 'Stock Adjustment', render: c => renderAdjustments(c) },
+  '/inventory':   { title: 'Stok Gudang', render: c => renderInventory(c) },
+  '/stockcard':   { title: 'Kartu Stok per SKU', render: c => renderStockCard(c) },
+  '/reports':     { title: 'Laporan', render: c => renderReports(c) },
+  '/users':       { title: 'Pengguna & Hak Akses', render: c => renderUsers(c) }
+};
+function buildNav() {
+  const nav = $('#navMenu');
+  nav.innerHTML = MENU.map(m => {
+    if (m.section) return '<div class="nav-section">' + esc(m.section) + '</div>';
+    if (!can(m.roles)) return '';
+    return '<a href="#' + m.path + '" data-path="' + m.path + '"><span class="ic">' + m.icon + '</span>' + esc(m.label) + '</a>';
+  }).join('');
+}
+async function route() {
+  if (!SESSION) return;
+  const path = (location.hash || '#/dashboard').slice(1).split('?')[0];
+  const r = ROUTES[path] || ROUTES['/dashboard'];
+  $('#pageTitle').textContent = r.title;
+  $$('#navMenu a').forEach(a => a.classList.toggle('active', a.dataset.path === path));
+  $('#sidebar').classList.remove('open'); $('#scrim').classList.remove('show');
+  const c = $('#content');
+  c.innerHTML = loadingHTML();
+  try { await r.render(c); }
+  catch (e) { c.innerHTML = '<div class="card"><div class="empty"><span class="big">⚠️</span>' + esc(e.message) + '</div></div>'; }
+}
+window.addEventListener('hashchange', route);
+document.addEventListener('DOMContentLoaded', () => {
+  $('#loginForm').addEventListener('submit', doLogin);
+  boot();
+});
+
+/* ---------- Dashboard ---------- */
+async function renderDashboard(c) {
+  const d = await getDashboardSnapshot_();
+  const k = d.kpi;
+  const kpis = [
+    { label: 'SKU Aktif', value: fmtNum(k.totalSkuAktif), sub: 'produk terdaftar', icon: '📦', color: '#2563eb' },
+    { label: 'Total Stok', value: fmtNum(k.totalStok), sub: 'seluruh bucket stok', icon: '🏬', color: '#0ea5e9' },
+    { label: 'Nilai Persediaan', value: fmtRp(k.nilaiPersediaan), sub: 'berdasar harga beli', icon: '💰', color: '#16a34a' },
+    { label: 'Barang Masuk Hari Ini', value: fmtNum(k.masukHariIni), sub: 'qty diterima', icon: '📥', color: '#7c3aed' },
+    { label: 'Barang Keluar Hari Ini', value: fmtNum(k.keluarHariIni), sub: 'qty dikeluarkan', icon: '📤', color: '#d97706' },
+    { label: 'Dalam Perjalanan', value: fmtNum(k.dalamPerjalanan), sub: 'sisa qty PO di shipment', icon: '🚢', color: '#0891b2' },
+    { label: 'Menunggu QC', value: fmtNum(k.menungguQC), sub: 'belum diputuskan QC', icon: '🔬', color: '#db2777' },
+    { label: 'Barang Rusak', value: fmtNum(k.barangRusak), sub: 'bucket rusak', icon: '💔', color: '#dc2626' },
+    { label: 'Stok Minimum', value: fmtNum(k.stokMinimum), sub: 'SKU perlu reorder', icon: '⚠️', color: '#f59e0b' }
+  ];
+  const maxChart = Math.max(1, ...d.chart7d.map(x => Math.max(x.masuk, x.keluar)));
+  const bars = d.chart7d.map(x => {
+    const hIn = Math.round((x.masuk / maxChart) * 110), hOut = Math.round((x.keluar / maxChart) * 110);
+    return '<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:6px">' +
+      '<div style="display:flex;align-items:flex-end;gap:4px;height:120px">' +
+        '<div title="Masuk: ' + fmtNum(x.masuk) + '" style="width:14px;height:' + hIn + 'px;background:linear-gradient(180deg,#38bdf8,#2563eb);border-radius:4px 4px 0 0"></div>' +
+        '<div title="Keluar: ' + fmtNum(x.keluar) + '" style="width:14px;height:' + hOut + 'px;background:linear-gradient(180deg,#fbbf24,#d97706);border-radius:4px 4px 0 0"></div>' +
+      '</div><small style="color:var(--muted)">' + esc(x.label) + '</small></div>';
+  }).join('');
+  const comp = d.composition;
+  const totalComp = Math.max(1, comp.available + comp.qc + comp.damaged + comp.rejected + comp.allocated);
+  const seg = [
+    ['Tersedia', comp.available, '#2563eb'], ['QC', comp.qc, '#db2777'], ['Rusak', comp.damaged, '#dc2626'],
+    ['Ditolak', comp.rejected, '#94a3b8'], ['Alokasi', comp.allocated, '#7c3aed']
+  ];
+  let donutOffset = 0;
+  const donutCircles = seg.map(s => {
+    const pct = (s[1] / totalComp) * 100;
+    const offset = 25 - donutOffset;
+    donutOffset += pct;
+    return '<circle cx="21" cy="21" r="15.9" fill="none" stroke-width="5" stroke-dasharray="' + pct.toFixed(2) + ' ' + (100 - pct).toFixed(2) + '" stroke-dashoffset="' + offset.toFixed(2) + '" stroke="' + s[2] + '"/>';
+  }).join('');
+  const legend = seg.map(s => '<div><i style="background:' + s[2] + '"></i>' + s[0] + ' · <b>' + fmtNum(s[1]) + '</b></div>').join('');
+
+  c.innerHTML =
+    '<div class="kpi-grid">' + kpis.map(x =>
+      '<div class="kpi" style="--c:' + x.color + '"><span class="k-icon">' + x.icon + '</span>' +
+      '<div class="k-label">' + x.label + '</div><div class="k-value">' + x.value + '</div><div class="k-sub">' + x.sub + '</div></div>').join('') + '</div>' +
+    '<div class="grid-2">' +
+      '<div class="card"><h3>Arus Barang 7 Hari Terakhir</h3><div style="display:flex;gap:8px;align-items:flex-end">' + bars + '</div>' +
+        '<div class="legend" style="margin-top:10px"><div><i style="background:#2563eb"></i>Barang Masuk</div><div><i style="background:#d97706"></i>Barang Keluar</div></div></div>' +
+      '<div class="card"><h3>Komposisi Stok</h3><div style="display:flex;gap:16px;align-items:center">' +
+        '<svg width="130" height="130" viewBox="0 0 42 42"><circle cx="21" cy="21" r="15.9" fill="none" stroke="#e2e8f0" stroke-width="5"/>' +
+        donutCircles +
+        '</svg><div class="legend" style="flex-direction:column;gap:7px">' + legend + '</div></div></div>' +
+    '</div>' +
+    '<div class="grid-2">' +
+      '<div class="card"><h3>Pergerakan Stok Terakhir</h3><div id="dashMov"></div></div>' +
+      '<div class="card"><h3>⚠️ Stok Mencapai Minimum</h3><div id="dashLow"></div></div>' +
+    '</div>';
+
+  mountTable($('#dashMov'), {
+    columns: [
+      { label: 'Tanggal', render: r => esc(fmtDateTime(r.created_at)) },
+      { label: 'Referensi', render: r => '<span class="mono">' + esc(r.ref_number) + '</span>' },
+      { label: 'SKU', render: r => esc(r.sku || '-') },
+      { label: 'Masuk', num: true, render: r => fmtNum(r.qty_in) },
+      { label: 'Keluar', num: true, render: r => fmtNum(r.qty_out) },
+      { label: 'Saldo', num: true, render: r => fmtNum(r.balance_after) }
+    ],
+    rows: d.recentMovements, searchKeys: ['ref_number', 'sku'], pageSize: 6
+  });
+  mountTable($('#dashLow'), {
+    columns: [
+      { label: 'SKU', render: r => '<span class="mono">' + esc(r.sku) + '</span>' },
+      { label: 'Nama', render: r => esc(r.name) },
+      { label: 'Tersedia', num: true, render: r => fmtNum(r.qty_available) },
+      { label: 'Min', num: true, render: r => fmtNum(r.min_stock) }
+    ],
+    rows: d.lowStock, searchKeys: ['sku', 'name'], pageSize: 6
+  });
+}
+</script>

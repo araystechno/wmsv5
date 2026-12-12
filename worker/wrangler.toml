@@ -1,0 +1,10 @@
+name = "import-wms-v5-gas-proxy"
+main = "src/index.mjs"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+[vars]
+# Replace both values before deploy. ALLOWED_ORIGINS is a comma-separated list
+# of exact origins (scheme + host; no repository path or trailing slash).
+GAS_WEBAPP_URL = "https://script.google.com/macros/s/REPLACE_WITH_DEPLOYMENT_ID/exec"
+ALLOWED_ORIGINS = "https://araystechno.github.io"

@@ -1,0 +1,520 @@
+<script>
+/* ============================================================
+   Import WMS — Module Views
+   ============================================================ */
+const MASTER = {
+  products: {
+    title: 'Produk / SKU', icon: '📦', add: 'Tambah Produk', search: ['sku','name','barcode','brand'],
+    fields: (look, row) => [
+      {key:'sku',label:'SKU',required:true,value:row && row.sku,placeholder:'Contoh: SKU-001'},
+      {key:'name',label:'Nama Produk',required:true,value:row && row.name},
+      {key:'category_id',label:'Kategori',type:'select',required:true,value:row && row.category_id,options:look.categories.map(x=>({value:x.id,label:x.name}))},
+      {key:'unit_id',label:'Satuan',type:'select',required:true,value:row && row.unit_id,options:look.units.map(x=>({value:x.id,label:x.name}))},
+      {key:'brand',label:'Merek',value:row && row.brand},
+      {key:'barcode',label:'Barcode',value:row && row.barcode},
+      {key:'cost_price',label:'Harga Beli (Rp)',type:'number',step:'0.01',required:true,value:row && row.cost_price || 0},
+      {key:'min_stock',label:'Minimum Stok',type:'number',step:'0.001',required:true,value:row && row.min_stock || 0},
+      {key:'max_stock',label:'Maksimum Stok',type:'number',step:'0.001',value:row && row.max_stock || 0},
+      {key:'active',label:'Status',type:'select',value:row ? String(row.active) : 'true',options:[{value:'true',label:'Aktif'},{value:'false',label:'Nonaktif'}]}
+    ],
+    columns: (rows, look) => [
+      {label:'SKU',render:r=>'<span class="mono"><b>'+esc(r.sku)+'</b></span>'},
+      {label:'Nama Produk',key:'name'},
+      {label:'Kategori',render:r=>esc(look.categories.find(x=>x.id===r.category_id)?.name||'-')},
+      {label:'Satuan',render:r=>esc(look.units.find(x=>x.id===r.unit_id)?.code||'-')},
+      {label:'Harga Beli',num:true,render:r=>fmtRp(r.cost_price)},
+      {label:'Min / Maks',num:true,render:r=>fmtNum(r.min_stock)+' / '+fmtNum(r.max_stock)},
+      {label:'Status',render:r=>badge(r.active===false||String(r.active)==='false'?'Nonaktif':'Active')}
+    ]
+  },
+  categories: {
+    title:'Kategori',icon:'🏷️',add:'Tambah Kategori',search:['code','name','description'],
+    fields:(look,row)=>[
+      {key:'code',label:'Kode Kategori',required:true,value:row&&row.code},
+      {key:'name',label:'Nama Kategori',required:true,value:row&&row.name},
+      {key:'description',label:'Deskripsi',type:'textarea',value:row&&row.description},
+      {key:'active',label:'Status',type:'select',value:row?String(row.active):'true',options:[{value:'true',label:'Aktif'},{value:'false',label:'Nonaktif'}]}
+    ],
+    columns:()=>[
+      {label:'Kode',render:r=>'<span class="mono"><b>'+esc(r.code)+'</b></span>'},
+      {label:'Nama Kategori',key:'name'},{label:'Deskripsi',key:'description'},
+      {label:'Status',render:r=>badge(r.active===false||String(r.active)==='false'?'Nonaktif':'Active')}
+    ]
+  },
+  units: {
+    title:'Satuan',icon:'⚖️',add:'Tambah Satuan',search:['code','name','description'],
+    fields:(look,row)=>[
+      {key:'code',label:'Kode Satuan',required:true,value:row&&row.code,placeholder:'PCS, CTN, KG'},
+      {key:'name',label:'Nama Satuan',required:true,value:row&&row.name},
+      {key:'description',label:'Deskripsi',type:'textarea',value:row&&row.description},
+      {key:'active',label:'Status',type:'select',value:row?String(row.active):'true',options:[{value:'true',label:'Aktif'},{value:'false',label:'Nonaktif'}]}
+    ],
+    columns:()=>[
+      {label:'Kode',render:r=>'<span class="mono"><b>'+esc(r.code)+'</b></span>'},
+      {label:'Nama Satuan',key:'name'},{label:'Deskripsi',key:'description'},
+      {label:'Status',render:r=>badge(r.active===false||String(r.active)==='false'?'Nonaktif':'Active')}
+    ]
+  },
+  suppliers: {
+    title:'Supplier',icon:'🏭',add:'Tambah Supplier',search:['code','name','country','contact','email'],
+    fields:(look,row)=>[
+      {key:'code',label:'Kode Supplier',required:true,value:row&&row.code},
+      {key:'name',label:'Nama Supplier',required:true,value:row&&row.name},
+      {key:'country',label:'Negara',required:true,value:row&&row.country},
+      {key:'contact',label:'Nama Kontak',value:row&&row.contact},
+      {key:'email',label:'Email',type:'email',value:row&&row.email},
+      {key:'phone',label:'Telepon',value:row&&row.phone},
+      {key:'address',label:'Alamat',type:'textarea',value:row&&row.address},
+      {key:'active',label:'Status',type:'select',value:row?String(row.active):'true',options:[{value:'true',label:'Aktif'},{value:'false',label:'Nonaktif'}]}
+    ],
+    columns:()=>[
+      {label:'Kode',render:r=>'<span class="mono"><b>'+esc(r.code)+'</b></span>'},
+      {label:'Nama Supplier',key:'name'},{label:'Negara',key:'country'},
+      {label:'Kontak',key:'contact'},{label:'Email',key:'email'},{label:'Telepon',key:'phone'},
+      {label:'Status',render:r=>badge(r.active===false||String(r.active)==='false'?'Nonaktif':'Active')}
+    ]
+  },
+  locations: {
+    title:'Lokasi Gudang',icon:'🗄️',add:'Tambah Lokasi',search:['code','name','zone','rack','bin'],
+    fields:(look,row)=>[
+      {key:'code',label:'Kode Lokasi',required:true,value:row&&row.code,placeholder:'A-01-01'},
+      {key:'name',label:'Nama Lokasi',required:true,value:row&&row.name},
+      {key:'zone',label:'Zona',value:row&&row.zone},
+      {key:'rack',label:'Rak',value:row&&row.rack},
+      {key:'bin',label:'Bin',value:row&&row.bin},
+      {key:'active',label:'Status',type:'select',value:row?String(row.active):'true',options:[{value:'true',label:'Aktif'},{value:'false',label:'Nonaktif'}]}
+    ],
+    columns:()=>[
+      {label:'Kode',render:r=>'<span class="mono"><b>'+esc(r.code)+'</b></span>'},
+      {label:'Nama Lokasi',key:'name'},{label:'Zona',key:'zone'},
+      {label:'Rak',key:'rack'},{label:'Bin',key:'bin'},
+      {label:'Status',render:r=>badge(r.active===false||String(r.active)==='false'?'Nonaktif':'Active')}
+    ]
+  }
+};
+
+async function fetchMasterLookups() {
+  const [categories,units] = await Promise.all([Api.call('listData','categories'),Api.call('listData','units')]);
+  return {categories,units};
+}
+async function renderMaster(c, table) {
+  const cfg=MASTER[table];
+  const rows=await Api.call('listData',table);
+  const look=table==='products'?await fetchMasterLookups():{};
+  c.innerHTML='<div class="card"><div class="toolbar"><div class="search-box"><input id="tblSearch" placeholder="Cari '+esc(cfg.title.toLowerCase())+'…"/></div><span class="spacer"></span><button class="btn btn-primary" id="btnAdd">＋ '+esc(cfg.add)+'</button></div><div id="masterTable"></div></div>';
+  const actions=[
+    {label:'Edit',cls:'',onClick:r=>openMasterForm(table,r,look)},
+    {label:'Aktif/Nonaktif',cls:'btn-ghost',onClick:async r=>{
+      const next=(r.active===false||String(r.active)==='false');
+      try{await Api.call('saveMaster',table,{...r,active:next});toast(next?'Data diaktifkan.':'Data dinonaktifkan.');await renderMaster(c,table)}catch(e){toast(e.message,'error')}
+    }}
+  ];
+  mountTable($('#masterTable'),{columns:cfg.columns(rows,look),rows,searchKeys:cfg.search,pageSize:10,actions});
+  $('#btnAdd').addEventListener('click',()=>openMasterForm(table,null,look));
+}
+function openMasterForm(table,row,look) {
+  const cfg=MASTER[table];
+  const fields=cfg.fields(look,row);
+  simpleFormModal((row?'Edit ':'Tambah ')+cfg.title,fields,async data=>{
+    if(table==='products'){
+      ['cost_price','min_stock','max_stock'].forEach(k=>data[k]=num(data[k]));
+      data.active=String(data.active)!=='false';
+    } else data.active=String(data.active)!=='false';
+    await Api.call('saveMaster',table,{...(row||{}),...data});
+    toast(cfg.title+' berhasil disimpan.');
+    await route();
+  });
+}
+function renderProducts(c){return renderMaster(c,'products')}
+function renderCategories(c){return renderMaster(c,'categories')}
+function renderUnits(c){return renderMaster(c,'units')}
+function renderSuppliers(c){return renderMaster(c,'suppliers')}
+function renderLocations(c){return renderMaster(c,'locations')}
+
+/* ---------------- Purchase Order ---------------- */
+async function renderPOs(c) {
+  const [rows,suppliers,products,details]=await Promise.all([
+    Api.call('listData','purchase_orders'),Api.call('listData','suppliers'),Api.call('listData','products'),Api.call('listData','purchase_order_details')
+  ]);
+  const sup=new Map(suppliers.map(x=>[x.id,x.name]));
+  const detMap=new Map(); details.forEach(x=>detMap.set(x.po_id,(detMap.get(x.po_id)||0)+1));
+  c.innerHTML='<div class="card"><div class="toolbar"><div class="search-box"><input id="tblSearch" placeholder="Cari nomor PO / supplier…"/></div><span class="spacer"></span><button class="btn btn-primary" id="btnCreatePO">＋ Buat Purchase Order</button></div><div id="poTable"></div></div>';
+  mountTable($('#poTable'),{rows,searchKeys:['po_number','status'],columns:[
+    {label:'Nomor PO',render:r=>'<span class="mono"><b>'+esc(r.po_number)+'</b></span>'},
+    {label:'Tanggal',render:r=>fmtDate(r.order_date)},
+    {label:'Supplier',render:r=>esc(sup.get(r.supplier_id)||'-')},
+    {label:'Item',num:true,render:r=>fmtNum(detMap.get(r.id)||0)},
+    {label:'Total',num:true,render:r=>esc(r.currency||'IDR')+' '+fmtNum(r.total_amount)},
+    {label:'Status',render:r=>badge(r.status)}
+  ],actions:[
+    {label:'Detail',onClick:r=>showPODetail(r,products,details,sup.get(r.supplier_id))},
+    {label:'Edit',visible:r=>can(['Admin','Supervisor','Staff Gudang'])&&['Draft','Confirmed'].includes(r.status),onClick:r=>openPOModal(suppliers,products,r,details)},
+    {label:'Batal',cls:'btn-danger',visible:r=>can(['Admin','Supervisor'])&&['Draft','Confirmed'].includes(r.status),onClick:async r=>{
+      if(!await confirmBox('Batalkan '+r.po_number+'? PO yang sudah diterima sebagian tidak dapat dibatalkan.'))return;
+      try{await Api.call('cancelPurchaseOrder',r.id);toast('PO dibatalkan.');await renderPOs(c)}catch(e){toast(e.message,'error')}
+    }}
+  ]});
+  $('#btnCreatePO').addEventListener('click',()=>openPOModal(suppliers,products));
+}
+function showPODetail(po,products,details,supplier){
+  const lines=details.filter(x=>x.po_id===po.id);
+  openModal({title:'Detail '+po.po_number,wide:true,saveText:'Tutup',body:
+    '<p><b>Supplier:</b> '+esc(supplier||'-')+' &nbsp; <b>Tanggal:</b> '+fmtDate(po.order_date)+' &nbsp; '+badge(po.status)+'</p><br/>'+
+    '<div class="table-wrap"><table><thead><tr><th>SKU</th><th>Nama Produk</th><th class="num">Qty Pesan</th><th class="num">Qty Diterima</th><th class="num">Harga</th><th class="num">Subtotal</th></tr></thead><tbody>'+
+    lines.map(x=>{const p=products.find(z=>z.id===x.product_id)||{};return '<tr><td class="mono">'+esc(p.sku)+'</td><td>'+esc(p.name)+'</td><td class="num">'+fmtNum(x.qty_ordered)+'</td><td class="num">'+fmtNum(x.qty_received)+'</td><td class="num">'+fmtNum(x.unit_price)+'</td><td class="num">'+fmtNum(x.line_total)+'</td></tr>'}).join('')+
+    '</tbody></table></div><p style="text-align:right;margin-top:12px"><b>Total: '+esc(po.currency)+' '+fmtNum(po.total_amount)+'</b></p>',onSave:closeModal
+  });
+  $('[data-close]')?.addEventListener('click',closeModal);
+}
+function openPOModal(suppliers,products,existing,existingDetails){
+  const idempotencyKey=existing?null:uid();
+  const poLines=existing?(existingDetails||[]).filter(x=>x.po_id===existing.id):[];
+  const sOpts=suppliers.filter(x=>x.active!==false&&String(x.active)!=='false').map(x=>({value:x.id,label:x.name+' ('+x.code+')'}));
+  const pOpts=products.filter(x=>x.active!==false&&String(x.active)!=='false').map(x=>'<option value="'+esc(x.id)+'">'+esc(x.sku+' — '+x.name)+'</option>').join('');
+  const body='<div class="form-row"><label class="field"><span>Supplier *</span><select id="poSupplier"><option value="">— Pilih supplier —</option>'+sOpts.map(x=>'<option value="'+esc(x.value)+'"'+(existing&&existing.supplier_id===x.value?' selected':'')+'>'+esc(x.label)+'</option>').join('')+'</select></label>'+
+    '<label class="field"><span>Tanggal Pesanan *</span><input id="poDate" type="date" value="'+esc(existing?existing.order_date:todayISO())+'"/></label></div>'+
+    '<div class="form-row"><label class="field"><span>Mata Uang *</span><select id="poCurrency">'+['IDR','USD','EUR','CNY','JPY','SGD'].map(x=>'<option'+((existing?existing.currency:'IDR')===x?' selected':'')+'>'+x+'</option>').join('')+'</select></label><label class="field"><span>Catatan</span><input id="poNotes" value="'+esc(existing?existing.notes:'')+'"/></label></div>'+
+    '<div class="toolbar"><b>Item PO</b><span class="spacer"></span><button class="btn btn-sm" id="poAddLine">＋ Tambah Item</button></div>'+
+    '<div class="detail-lines"><table><thead><tr><th style="width:42%">Produk</th><th class="num">Qty</th><th class="num">Harga / Unit</th><th class="num">Subtotal</th><th></th></tr></thead><tbody id="poLineRows"></tbody></table></div>'+
+    '<p style="text-align:right">Total: <b id="poTotal">0</b></p>';
+  openModal({title:existing?'Edit '+existing.po_number:'Buat Purchase Order',body,wide:true,saveText:existing?'Simpan Perubahan':'Simpan PO',onSave:async()=>{
+    const supplier_id=$('#poSupplier').value,order_date=$('#poDate').value,currency=$('#poCurrency').value,notes=$('#poNotes').value;
+    if(!supplier_id||!order_date)throw new Error('Pilih supplier dan tanggal pesanan.');
+    const items=$$('.po-row').map(tr=>({product_id:$('.po-prod',tr).value,qty_ordered:num($('.po-qty',tr).value),unit_price:num($('.po-price',tr).value)})).filter(x=>x.product_id&&x.qty_ordered>0);
+    if(!items.length)throw new Error('Tambahkan minimal satu produk dengan qty > 0.');
+    if(existing)await Api.call('updatePurchaseOrder',existing.id,{supplier_id,order_date,currency,notes,items});
+    else await Api.call('createPurchaseOrder',{supplier_id,order_date,currency,notes,items,idempotency_key:idempotencyKey});
+    closeModal();toast(existing?'Purchase Order berhasil diperbarui.':'Purchase Order berhasil dibuat.');await route();
+  }});
+  const tbody=$('#poLineRows');
+  function addLine(line){const tr=document.createElement('tr');tr.className='po-row';tr.innerHTML='<td><select class="po-prod"><option value="">— Pilih produk —</option>'+pOpts+'</select></td><td><input class="po-qty" type="number" min="0.001" step="0.001" value="'+(line?esc(line.qty_ordered):'1')+'"/></td><td><input class="po-price" type="number" min="0" step="0.01" value="'+(line?esc(line.unit_price):'0')+'"/></td><td class="num po-sub">0</td><td><button class="btn btn-sm btn-danger po-remove">✕</button></td>';tbody.appendChild(tr);if(line) $('.po-prod',tr).value=line.product_id;}
+  function calc(){let total=0;$$('.po-row').forEach(tr=>{const sub=num($('.po-qty',tr).value)*num($('.po-price',tr).value);$('.po-sub',tr).textContent=fmtNum(sub);total+=sub});$('#poTotal').textContent=fmtNum(total)}
+  tbody.addEventListener('input',calc);tbody.addEventListener('click',e=>{if(e.target.closest('.po-remove')){e.target.closest('tr').remove();calc()}});
+  $('#poAddLine').addEventListener('click',()=>addLine(null));
+  if(poLines.length)poLines.forEach(addLine);else addLine(null);
+  calc();
+}
+
+/* ---------------- Import Shipment ---------------- */
+async function renderShipments(c){
+  const [rows,pos,suppliers]=await Promise.all([Api.call('listData','shipments'),Api.call('listData','purchase_orders'),Api.call('listData','suppliers')]);
+  const poMap=new Map(pos.map(x=>[x.id,x.po_number])),supMap=new Map(suppliers.map(x=>[x.id,x.name]));
+  c.innerHTML='<div class="card"><div class="toolbar"><div class="search-box"><input id="tblSearch" placeholder="Cari shipment / BL / container…"/></div><span class="spacer"></span><button class="btn btn-primary" id="btnShipment">＋ Daftarkan Shipment</button></div><div id="shipTable"></div></div>';
+  mountTable($('#shipTable'),{rows,searchKeys:['shipment_number','invoice_no','bl_awb','container_no','status'],columns:[
+    {label:'No. Shipment',render:r=>'<span class="mono"><b>'+esc(r.shipment_number)+'</b></span>'},
+    {label:'PO',render:r=>esc(poMap.get(r.po_id)||'-')},
+    {label:'Supplier',render:r=>{const po=pos.find(x=>x.id===r.po_id);return esc(supMap.get(po?.supplier_id)||'-')}},
+    {label:'Invoice / BL-AWB',render:r=>esc(r.invoice_no||'-')+'<br/><small class="muted">'+esc(r.bl_awb||'')+'</small>'},
+    {label:'Container',render:r=>esc(r.container_no||'-')},
+    {label:'Asal → Tujuan',render:r=>esc(r.origin_port||r.origin_country||'-')+' → '+esc(r.destination_port||'-')},
+    {label:'ETA',render:r=>fmtDate(r.eta)},
+    {label:'Status',render:r=>badge(r.status)}
+  ],actions:[{label:'Detail',onClick:r=>showShipmentDetail(r,poMap.get(r.po_id))},{label:'Edit / Status',visible:r=>r.status!=='Cancelled'&&can(['Admin','Supervisor','Staff Gudang']),onClick:r=>openShipmentModal(pos,r)}]});
+  $('#btnShipment').addEventListener('click',()=>openShipmentModal(pos));
+}
+function showShipmentDetail(r,po){openModal({title:'Detail '+r.shipment_number,wide:true,body:'<div class="grid-2"><div><p><b>Purchase Order:</b> '+esc(po||'-')+'</p><p><b>Invoice:</b> '+esc(r.invoice_no||'-')+'</p><p><b>Packing List:</b> '+esc(r.packing_list_no||'-')+'</p><p><b>BL/AWB:</b> '+esc(r.bl_awb||'-')+'</p><p><b>Container:</b> '+esc(r.container_no||'-')+'</p></div><div><p><b>Negara asal:</b> '+esc(r.origin_country||'-')+'</p><p><b>Rute:</b> '+esc(r.origin_port||'-')+' → '+esc(r.destination_port||'-')+'</p><p><b>ETD / ETA:</b> '+fmtDate(r.etd)+' / '+fmtDate(r.eta)+'</p><p><b>Status:</b> '+badge(r.status)+'</p><p><b>Dokumen:</b> '+(r.document_url&&/^https?:\/\//i.test(r.document_url)?'<a href="'+esc(r.document_url)+'" target="_blank" rel="noopener noreferrer">Buka dokumen</a>':'-')+'</p></div></div>',saveText:'Tutup',onSave:closeModal});}
+function openShipmentModal(pos,existing){
+  const idempotencyKey=existing?null:uid();
+  const openPos=pos.filter(x=>x.id===(existing&&existing.po_id)||!['Cancelled','Received'].includes(x.status));
+  const statusOptions=['In Transit','Arrived','Customs','Completed'].concat(existing?['Cancelled']:[]).map(x=>({value:x,label:x}));
+  const fields=[
+    {key:'po_id',label:'Purchase Order',type:'select',required:true,value:existing&&existing.po_id,options:openPos.map(x=>({value:x.id,label:x.po_number+' · '+x.status}))},
+    {key:'invoice_no',label:'Nomor Invoice',required:true,value:existing&&existing.invoice_no},
+    {key:'packing_list_no',label:'Packing List',value:existing&&existing.packing_list_no},
+    {key:'bl_awb',label:'BL / AWB',value:existing&&existing.bl_awb},
+    {key:'container_no',label:'Nomor Container',value:existing&&existing.container_no},
+    {key:'origin_country',label:'Negara Asal',required:true,value:existing&&existing.origin_country},
+    {key:'origin_port',label:'Pelabuhan Asal',value:existing&&existing.origin_port},
+    {key:'destination_port',label:'Pelabuhan Tujuan',value:existing&&existing.destination_port},
+    {key:'etd',label:'ETD',type:'date',value:existing&&existing.etd},
+    {key:'eta',label:'ETA',type:'date',value:existing&&existing.eta},
+    {key:'document_url',label:'Link Dokumen Import',type:'url',value:existing&&existing.document_url},
+    {key:'status',label:'Status Pengiriman',type:'select',value:existing?existing.status:'In Transit',options:statusOptions}
+  ];
+  simpleFormModal(existing?'Edit '+existing.shipment_number:'Daftarkan Import Shipment',fields,async data=>{
+    if(existing)await Api.call('updateShipment',existing.id,data);
+    else await Api.call('createShipment',{...data,idempotency_key:idempotencyKey});
+    toast(existing?'Shipment berhasil diperbarui.':'Shipment berhasil didaftarkan.');await route()
+  },true);
+}
+
+/* ---------------- Goods Receipt & Quality Control ---------------- */
+async function renderGRs(c){
+  const [rows,pos,shipments,products,details,qcRows]=await Promise.all([Api.call('listData','goods_receipts'),Api.call('listData','purchase_orders'),Api.call('listData','shipments'),Api.call('listData','products'),Api.call('listData','goods_receipt_details'),Api.call('listData','quality_control')]);
+  const poMap=new Map(pos.map(x=>[x.id,x.po_number]));
+  c.innerHTML='<div class="card"><div class="toolbar"><div class="search-box"><input id="tblSearch" placeholder="Cari nomor GR / PO / invoice…"/></div><span class="spacer"></span><button class="btn btn-primary" id="btnGR">＋ Penerimaan + QC</button></div><div id="grTable"></div></div><div class="card" style="margin-top:16px"><h3>🔬 Antrian Pemeriksaan QC</h3><p style="color:var(--muted);margin:-4px 0 12px">Barang dalam bucket QC belum dapat dikeluarkan. Proses hasil QC untuk memindahkannya ke tersedia, rusak, atau ditolak.</p><div id="qcTable"></div></div>';
+  mountTable($('#grTable'),{rows,searchKeys:['gr_number','invoice_no','status'],columns:[
+    {label:'Nomor GR',render:r=>'<span class="mono"><b>'+esc(r.gr_number)+'</b></span>'},
+    {label:'Tanggal',render:r=>fmtDate(r.receipt_date)},
+    {label:'PO',render:r=>esc(poMap.get(r.po_id)||'-')},
+    {label:'Invoice',key:'invoice_no'},
+    {label:'Qty Fisik',num:true,render:r=>fmtNum(r.total_received)},
+    {label:'Lolos QC',num:true,render:r=>fmtNum(r.total_passed)},
+    {label:'Status',render:r=>badge(r.status)}
+  ],actions:[{label:'Detail',onClick:r=>showGRDetail(r,details,products)}]});
+  const pending=qcRows.filter(q=>num(q.qty_pending)>0).map(q=>{const d=details.find(x=>x.id===q.gr_detail_id)||{},p=products.find(x=>x.id===d.product_id)||{},gr=rows.find(x=>x.id===d.gr_id)||{};return {...q,sku:p.sku||'',product:p.name||'',gr_number:gr.gr_number||'',gr_detail:d};});
+  mountTable($('#qcTable'),{rows:pending,searchKeys:['sku','product','gr_number','inspected_by'],pageSize:8,columns:[
+    {label:'No. GR',render:r=>'<span class="mono">'+esc(r.gr_number)+'</span>'},
+    {label:'SKU / Produk',render:r=>'<span class="mono">'+esc(r.sku)+'</span><br/>'+esc(r.product)},
+    {label:'Menunggu QC',num:true,render:r=>'<b>'+fmtNum(r.qty_pending)+'</b>'},
+    {label:'Pemeriksa Terakhir',key:'inspected_by'},
+    {label:'Catatan',key:'note'}
+  ],actions:[{label:'Proses QC',cls:'btn-primary',onClick:r=>openQCProcess(r)}]});
+  $('#btnGR').addEventListener('click',()=>openGRModal(pos,shipments,products,details));
+}
+function openQCProcess(row){
+  const pending=num(row.qty_pending);
+  const body='<p><b>'+esc(row.sku+' — '+row.product)+'</b> · '+esc(row.gr_number)+'</p><p style="margin:6px 0 12px">Qty masih menunggu: <b>'+fmtNum(pending)+'</b>. Bisa diproses sebagian.</p>'+
+    '<div class="form-row-3"><label class="field"><span>Qty Lolos</span><input id="qcPass" type="number" min="0" step="0.001" value="'+pending+'"/></label><label class="field"><span>Qty Rusak</span><input id="qcDamaged" type="number" min="0" step="0.001" value="0"/></label><label class="field"><span>Qty Ditolak</span><input id="qcRejected" type="number" min="0" step="0.001" value="0"/></label></div>'+
+    '<label class="field"><span>Catatan pemeriksaan</span><textarea id="qcNote" rows="2"></textarea></label><label class="field"><span>Link foto (opsional)</span><input id="qcPhoto" type="url" placeholder="https://…"/></label>';
+  openModal({title:'Proses Quality Control',body,wide:true,saveText:'Simpan Hasil QC',onSave:async()=>{
+    const data={qty_passed:num($('#qcPass').value),qty_damaged:num($('#qcDamaged').value),qty_rejected:num($('#qcRejected').value),note:$('#qcNote').value,photo_url:$('#qcPhoto').value};
+    const total=data.qty_passed+data.qty_damaged+data.qty_rejected;if(total<=0||total>pending+0.000001)throw new Error('Qty yang diproses harus > 0 dan tidak melebihi sisa QC.');
+    await Api.call('completeQC',row.id,data);closeModal();toast('Hasil QC tersimpan; pergerakan stok tercatat.');await route();
+  }});
+}
+function showGRDetail(gr,details,products){const lines=details.filter(x=>x.gr_id===gr.id);openModal({title:'Detail '+gr.gr_number,wide:true,body:'<p><b>PO:</b> '+esc(gr.po_number||'-')+' &nbsp; <b>Invoice:</b> '+esc(gr.invoice_no||'-')+' &nbsp; <b>Status:</b> '+badge(gr.status)+'</p><br/><div class="table-wrap"><table><thead><tr><th>Produk</th><th class="num">Fisik</th><th class="num">Lolos</th><th class="num">Rusak</th><th class="num">Ditolak</th><th class="num">QC</th></tr></thead><tbody>'+lines.map(x=>{const p=products.find(y=>y.id===x.product_id)||{};return '<tr><td>'+esc(p.sku+' — '+p.name)+'</td><td class="num">'+fmtNum(x.qty_received)+'</td><td class="num">'+fmtNum(x.qty_passed)+'</td><td class="num">'+fmtNum(x.qty_damaged)+'</td><td class="num">'+fmtNum(x.qty_rejected)+'</td><td class="num">'+fmtNum(x.qty_qc)+'</td></tr>'}).join('')+'</tbody></table></div>',saveText:'Tutup',onSave:closeModal});}
+function openGRModal(pos,shipments,products,existingDetails){
+  const idempotencyKey=uid();
+  const poOptions=pos.filter(x=>!['Cancelled','Received'].includes(x.status));
+  const body='<div class="form-row"><label class="field"><span>Purchase Order *</span><select id="grPO"><option value="">— Pilih PO —</option>'+poOptions.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.po_number)+' · '+esc(x.status)+'</option>').join('')+'</select></label><label class="field"><span>Shipment (opsional)</span><select id="grShipment"><option value="">— Tidak terhubung —</option></select></label></div>'+
+    '<div class="form-row"><label class="field"><span>Tanggal Penerimaan *</span><input id="grDate" type="date" value="'+todayISO()+'"/></label><label class="field"><span>Nomor Invoice</span><input id="grInvoice"/></label></div>'+
+    '<div id="grHint" class="chip">Pilih Purchase Order untuk memuat sisa qty penerimaan.</div><br/><div class="detail-lines"><table><thead><tr><th>Produk</th><th class="num">Sisa PO</th><th class="num">Fisik</th><th class="num">Lolos</th><th class="num">Rusak</th><th class="num">Tolak</th><th class="num">QC</th><th>Lokasi</th></tr></thead><tbody id="grLines"></tbody></table></div>'+
+    '<label class="field"><span>Catatan Penerimaan</span><textarea id="grNotes" rows="2"></textarea></label>';
+  openModal({title:'Goods Receipt & Quality Control',body,wide:true,saveText:'Posting Penerimaan',onSave:async()=>{
+    const po_id=$('#grPO').value,receipt_date=$('#grDate').value,shipment_id=$('#grShipment').value||null,invoice_no=$('#grInvoice').value,notes=$('#grNotes').value;
+    if(!po_id)throw new Error('Pilih Purchase Order.');
+    const items=$$('.gr-row').map(tr=>({po_detail_id:tr.dataset.detail,product_id:tr.dataset.product,qty_received:num($('.gr-total',tr).value),qty_passed:num($('.gr-pass',tr).value),qty_damaged:num($('.gr-damage',tr).value),qty_rejected:num($('.gr-reject',tr).value),qty_qc:num($('.gr-qc',tr).value),location_id:$('.gr-loc',tr).value||null,note:$('.gr-note',tr).value})).filter(x=>x.qty_received>0);
+    if(!items.length)throw new Error('Masukkan qty fisik minimal satu item.');
+    for(const x of items){if(Math.abs(x.qty_received-x.qty_passed-x.qty_damaged-x.qty_rejected-x.qty_qc)>0.000001)throw new Error('Untuk setiap item, Fisik harus sama dengan Lolos + Rusak + Tolak + QC.');}
+    await Api.call('createReceipt',{po_id,shipment_id,receipt_date,invoice_no,notes,items,idempotency_key:idempotencyKey});
+    closeModal();toast('Goods Receipt dan histori stok berhasil diposting.');await route();
+  }});
+  async function fillLines(poId){
+    const lineBody=$('#grLines');lineBody.innerHTML='';
+    $('#grShipment').innerHTML='<option value="">— Tidak terhubung —</option>'+shipments.filter(x=>x.po_id===poId).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.shipment_number+' · '+x.status)+'</option>').join('');
+    if(!poId)return;
+    const [poDetails,locations]=await Promise.all([Api.call('listData','purchase_order_details'),Api.call('listData','locations')]);
+    const poLines=poDetails.filter(x=>x.po_id===poId);
+    let count=0;
+    poLines.forEach(d=>{
+      const received=existingDetails.filter(x=>x.po_detail_id===d.id).reduce((a,x)=>a+num(x.qty_received),0);
+      const outstanding=Math.max(0,num(d.qty_ordered)-received);
+      if(outstanding<=0.000001)return;
+      const p=products.find(x=>x.id===d.product_id)||{};count++;
+      const tr=document.createElement('tr');tr.className='gr-row';tr.dataset.detail=d.id;tr.dataset.product=d.product_id;
+      tr.innerHTML='<td>'+esc(p.sku+' — '+p.name)+'<input class="gr-note" placeholder="Catatan QC" style="margin-top:4px;width:100%;border:1px solid #e2e8f0;border-radius:6px;padding:5px"/></td><td class="num">'+fmtNum(outstanding)+'</td>'+
+        '<td><input class="gr-total" type="number" min="0" max="'+outstanding+'" step="0.001" value="0" style="width:82px"/></td>'+
+        '<td><input class="gr-pass" type="number" min="0" step="0.001" value="0" style="width:74px"/></td>'+
+        '<td><input class="gr-damage" type="number" min="0" step="0.001" value="0" style="width:74px"/></td>'+
+        '<td><input class="gr-reject" type="number" min="0" step="0.001" value="0" style="width:74px"/></td>'+
+        '<td><input class="gr-qc" type="number" min="0" step="0.001" value="0" style="width:74px"/></td>'+
+        '<td><select class="gr-loc" style="min-width:110px"><option value="">Tanpa lokasi</option>'+locations.filter(x=>x.active!==false&&String(x.active)!=='false').map(l=>'<option value="'+esc(l.id)+'">'+esc(l.code)+'</option>').join('')+'</select></td>';
+      lineBody.appendChild(tr);
+    });
+    $('#grHint').textContent=count?count+' item memiliki sisa kuantitas untuk diterima. Jumlah fisik harus sama dengan pembagian QC.':'Semua item PO sudah diterima penuh.';
+  }
+  $('#grPO').addEventListener('change',()=>fillLines($('#grPO').value));
+  $('#grLines').addEventListener('input',e=>{
+    const tr=e.target.closest('.gr-row');if(!tr)return;
+    if(e.target.classList.contains('gr-total')){
+      const q=num(e.target.value);$('.gr-pass',tr).value=q;$('.gr-damage',tr).value=0;$('.gr-reject',tr).value=0;$('.gr-qc',tr).value=0;
+    } else $('.gr-total',tr).value=[num($('.gr-pass',tr).value),num($('.gr-damage',tr).value),num($('.gr-reject',tr).value),num($('.gr-qc',tr).value)].reduce((a,b)=>a+b,0);
+  });
+}
+
+/* ---------------- Inventory & Stock Card ---------------- */
+async function renderInventory(c){
+  const [rows,products,locations]=await Promise.all([Api.call('getInventory'),Api.call('listData','products'),Api.call('listData','locations')]);
+  const pmap=new Map(products.map(x=>[x.id,x])),lmap=new Map(locations.map(x=>[x.id,x]));
+  c.innerHTML='<div class="card"><div class="toolbar"><div class="search-box"><input id="tblSearch" placeholder="Cari SKU / nama / lokasi…"/></div><span class="spacer"></span><button class="btn" id="btnInventoryRefresh">↻ Muat Ulang</button></div><div id="inventoryTable"></div></div>';
+  const enriched=rows.map(r=>({...r,sku:pmap.get(r.product_id)?.sku||r.sku,name:pmap.get(r.product_id)?.name||r.name,location_code:lmap.get(r.location_id)?.code||'-'}));
+  mountTable($('#inventoryTable'),{rows:enriched,searchKeys:['sku','name','location_code'],columns:[
+    {label:'SKU',render:r=>'<span class="mono"><b>'+esc(r.sku)+'</b></span>'},
+    {label:'Nama Produk',key:'name'},
+    {label:'Lokasi',render:r=>esc(r.location_code)},
+    {label:'Tersedia',num:true,render:r=>'<b>'+fmtNum(r.available)+'</b>'},
+    {label:'QC / Inspeksi',num:true,render:r=>fmtNum(r.qc)},
+    {label:'Rusak',num:true,render:r=>fmtNum(r.damaged)},
+    {label:'Ditolak',num:true,render:r=>fmtNum(r.rejected)},
+    {label:'Alokasi',num:true,render:r=>fmtNum(r.allocated)},
+    {label:'Total',num:true,render:r=>fmtNum(r.available+r.qc+r.damaged+r.rejected+r.allocated)}
+  ]});
+  $('#btnInventoryRefresh').addEventListener('click',()=>renderInventory(c));
+}
+async function renderStockCard(c){
+  const [products,locations]=await Promise.all([Api.call('listData','products'),Api.call('listData','locations')]);
+  c.innerHTML='<div class="card"><div class="filter-bar"><label class="field"><span>Produk / SKU</span><select id="cardProduct"><option value="">Semua SKU</option>'+products.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.sku+' — '+p.name)+'</option>').join('')+'</select></label><label class="field"><span>Lokasi</span><select id="cardLocation"><option value="">Semua lokasi</option>'+locations.map(l=>'<option value="'+esc(l.id)+'">'+esc(l.code+' — '+l.name)+'</option>').join('')+'</select></label><label class="field"><span>Dari tanggal</span><input id="cardFrom" type="date"/></label><label class="field"><span>Sampai tanggal</span><input id="cardTo" type="date" value="'+todayISO()+'"/></label><button class="btn btn-primary" id="btnCardApply">Tampilkan</button></div><div id="cardSummary"></div><div id="cardTable"></div></div>';
+  async function load(){const q={product_id:$('#cardProduct').value,location_id:$('#cardLocation').value,date_from:$('#cardFrom').value,date_to:$('#cardTo').value};const data=await Api.call('getStockCard',q);$('#cardSummary').innerHTML='<div class="chip">Periode: '+esc(q.date_from||'awal')+' s.d. '+esc(q.date_to||'hari ini')+' · '+data.length+' pergerakan</div><br/><br/>';mountTable($('#cardTable'),{rows:data,searchKeys:['ref_number','sku','movement_type','notes'],columns:[{label:'Tanggal',render:r=>fmtDateTime(r.created_at)},{label:'SKU',render:r=>'<span class="mono">'+esc(r.sku||'-')+'</span>'},{label:'Lokasi',render:r=>esc(r.location_code||'-')},{label:'Referensi',render:r=>'<span class="mono">'+esc(r.ref_number)+'</span>'},{label:'Tipe',render:r=>esc(r.movement_type)},{label:'Masuk',num:true,render:r=>r.qty_in?fmtNum(r.qty_in):'-'},{label:'Keluar',num:true,render:r=>r.qty_out?fmtNum(r.qty_out):'-'},{label:'Bucket',render:r=>esc(r.bucket)},{label:'Saldo setelah',num:true,render:r=>fmtNum(r.balance_after)},{label:'Pengguna',key:'created_by'}],pageSize:15});}
+  $('#btnCardApply').addEventListener('click',load);await load();
+}
+
+/* ---------------- Stock Out ---------------- */
+async function renderStockOuts(c){
+  const [rows,products,locations,details]=await Promise.all([Api.call('listData','stock_out'),Api.call('listData','products'),Api.call('listData','locations'),Api.call('listData','stock_out_details')]);
+  const pmap=new Map(products.map(x=>[x.id,x]));
+  c.innerHTML='<div class="card"><div class="toolbar"><div class="search-box"><input id="tblSearch" placeholder="Cari nomor pengeluaran / SO / customer…"/></div><span class="spacer"></span><button class="btn btn-primary" id="btnStockOut">＋ Buat Pengeluaran</button></div><div id="outTable"></div></div>';
+  mountTable($('#outTable'),{rows,searchKeys:['out_number','so_reference','customer','status'],columns:[
+    {label:'Nomor Pengeluaran',render:r=>'<span class="mono"><b>'+esc(r.out_number)+'</b></span>'},
+    {label:'Tanggal',render:r=>fmtDate(r.out_date)},
+    {label:'SO / Referensi',key:'so_reference'},
+    {label:'Customer / Penerima',key:'customer'},
+    {label:'Qty Diminta',num:true,render:r=>fmtNum(r.total_requested)},
+    {label:'Qty Dikeluarkan',num:true,render:r=>fmtNum(r.total_issued)},
+    {label:'Petugas',key:'created_by'},
+    {label:'Status',render:r=>badge(r.status)}
+  ],actions:[
+    {label:'Detail',onClick:r=>showStockOutDetail(r,details,products)},
+    {label:'Batalkan',cls:'btn-danger',visible:r=>can(['Admin','Supervisor'])&&['Partial','Posted'].includes(r.status),onClick:async r=>{if(!await confirmBox('Batalkan '+r.out_number+'? Stok akan dikembalikan melalui transaksi pembalik.'))return;try{await Api.call('cancelStockOut',r.id);toast('Pengeluaran dibatalkan dan stok dikembalikan.');await renderStockOuts(c)}catch(e){toast(e.message,'error')}}}
+  ]});
+  $('#btnStockOut').addEventListener('click',()=>openStockOutModal(products,locations));
+}
+function showStockOutDetail(row,details,products){const lines=details.filter(x=>x.stock_out_id===row.id);openModal({title:'Detail '+row.out_number,wide:true,body:'<p><b>Customer:</b> '+esc(row.customer||'-')+' &nbsp; <b>SO:</b> '+esc(row.so_reference||'-')+' &nbsp; '+badge(row.status)+'</p><br/><div class="table-wrap"><table><thead><tr><th>Produk</th><th class="num">Diminta</th><th class="num">Dikeluarkan</th><th>Lokasi</th></tr></thead><tbody>'+lines.map(x=>{const p=products.find(z=>z.id===x.product_id)||{};return '<tr><td>'+esc(p.sku+' — '+p.name)+'</td><td class="num">'+fmtNum(x.qty_requested)+'</td><td class="num">'+fmtNum(x.qty_issued)+'</td><td>'+esc(x.location_code||'-')+'</td></tr>'}).join('')+'</tbody></table></div>',saveText:'Tutup',onSave:closeModal});}
+async function openStockOutModal(products,locations){
+  const idempotencyKey=uid();
+  const inv=await Api.call('getInventory');const pOpts=products.filter(p=>p.active!==false&&String(p.active)!=='false').map(p=>'<option value="'+esc(p.id)+'">'+esc(p.sku+' — '+p.name)+'</option>').join('');
+  const lOpts=locations.filter(l=>l.active!==false&&String(l.active)!=='false').map(l=>'<option value="'+esc(l.id)+'">'+esc(l.code+' — '+l.name)+'</option>').join('');
+  const body='<div class="form-row"><label class="field"><span>Tanggal Pengeluaran *</span><input id="outDate" type="date" value="'+todayISO()+'"/></label><label class="field"><span>Nomor SO / Referensi Permintaan *</span><input id="outSO" required/></label></div><div class="form-row"><label class="field"><span>Customer / Penerima *</span><input id="outCustomer" required/></label><label class="field"><span>Catatan</span><input id="outNotes"/></label></div><div class="toolbar"><b>Item Pengeluaran</b><span class="spacer"></span><button class="btn btn-sm" id="outAddLine">＋ Tambah Item</button></div><div class="detail-lines"><table><thead><tr><th>Produk</th><th>Lokasi</th><th class="num">Tersedia</th><th class="num">Diminta</th><th class="num">Dikeluarkan</th><th></th></tr></thead><tbody id="outLines"></tbody></table></div><small class="muted">Kuantitas dikeluarkan tidak boleh melebihi stok tersedia pada SKU dan lokasi.</small>';
+  openModal({title:'Stock Out / Pengeluaran Barang',body,wide:true,saveText:'Posting Pengeluaran',onSave:async()=>{
+    if(!$('#outDate').value||!$('#outSO').value.trim()||!$('#outCustomer').value.trim())throw new Error('Tanggal, referensi SO, dan customer wajib diisi.');
+    const items=$$('.out-row').map(tr=>({product_id:$('.out-prod',tr).value,location_id:$('.out-loc',tr).value,qty_requested:num($('.out-req',tr).value),qty_issued:num($('.out-issue',tr).value)})).filter(x=>x.product_id&&x.qty_requested>0);
+    if(!items.length)throw new Error('Tambahkan minimal satu item dengan qty diminta.');
+    await Api.call('createStockOut',{out_date:$('#outDate').value,so_reference:$('#outSO').value.trim(),customer:$('#outCustomer').value.trim(),notes:$('#outNotes').value,items,idempotency_key:idempotencyKey});closeModal();toast('Transaksi pengeluaran berhasil diposting.');await route();
+  }});
+  const tbody=$('#outLines');
+  function available(pid,lid){return inv.filter(x=>x.product_id===pid&&x.location_id===lid).reduce((a,x)=>a+num(x.available),0)}
+  function addLine(){const tr=document.createElement('tr');tr.className='out-row';tr.innerHTML='<td><select class="out-prod"><option value="">— Produk —</option>'+pOpts+'</select></td><td><select class="out-loc"><option value="">— Lokasi —</option>'+lOpts+'</select></td><td class="num out-avail">0</td><td><input class="out-req" type="number" min="0.001" step="0.001" value="1" style="width:80px"/></td><td><input class="out-issue" type="number" min="0" step="0.001" value="1" style="width:80px"/></td><td><button class="btn btn-sm btn-danger out-remove">✕</button></td>';tbody.appendChild(tr);}
+  function update(tr){const av=available($('.out-prod',tr).value,$('.out-loc',tr).value);$('.out-avail',tr).textContent=fmtNum(av);$('.out-issue',tr).max=av;}
+  tbody.addEventListener('change',e=>{const tr=e.target.closest('.out-row');if(tr)update(tr)});tbody.addEventListener('click',e=>{if(e.target.closest('.out-remove'))e.target.closest('tr').remove()});
+  $('#outAddLine').addEventListener('click',addLine);addLine();
+}
+
+/* ---------------- Stock Opname / Adjustment ---------------- */
+async function renderOpnames(c){
+  const [rows,details,products]=await Promise.all([Api.call('listData','stock_opname'),Api.call('listData','stock_opname_details'),Api.call('listData','products')]);
+  c.innerHTML='<div class="card"><div class="toolbar"><div class="search-box"><input id="tblSearch" placeholder="Cari nomor opname / status…"/></div><span class="spacer"></span><button class="btn btn-primary" id="btnOpname">＋ Buat Stock Opname</button></div><div id="opTable"></div></div>';
+  mountTable($('#opTable'),{rows,searchKeys:['opname_number','status'],columns:[{label:'Nomor Opname',render:r=>'<span class="mono"><b>'+esc(r.opname_number)+'</b></span>'},{label:'Tanggal',render:r=>fmtDate(r.opname_date)},{label:'Petugas',key:'created_by'},{label:'Item',num:true,render:r=>fmtNum(r.line_count)},{label:'Selisih',num:true,render:r=>fmtNum(r.difference_count)},{label:'Status',render:r=>badge(r.status)}],actions:[{label:'Detail',onClick:r=>showOpnameDetail(r,details,products)}]});
+  $('#btnOpname').addEventListener('click',()=>openOpnameModal());
+}
+function showOpnameDetail(row,details,products){const lines=details.filter(x=>x.opname_id===row.id);openModal({title:'Detail '+row.opname_number,wide:true,body:'<p>Stock opname hanya mencatat hasil hitung dan <b>tidak mengubah saldo</b>. Gunakan menu Adjustment setelah review supervisor.</p><br/><div class="table-wrap"><table><thead><tr><th>SKU</th><th>Produk</th><th>Lokasi</th><th class="num">Stok Sistem</th><th class="num">Fisik</th><th class="num">Selisih</th><th>Catatan</th></tr></thead><tbody>'+lines.map(x=>{const p=products.find(y=>y.id===x.product_id)||{};return '<tr><td class="mono">'+esc(p.sku)+'</td><td>'+esc(p.name)+'</td><td>'+esc(x.location_code||'-')+'</td><td class="num">'+fmtNum(x.system_qty)+'</td><td class="num">'+fmtNum(x.physical_qty)+'</td><td class="num"><b>'+fmtNum(x.difference)+'</b></td><td>'+esc(x.notes||'')+'</td></tr>'}).join('')+'</tbody></table></div>',saveText:'Tutup',onSave:closeModal});}
+async function openOpnameModal(){
+  const idempotencyKey=uid();
+  const [inv,products,locations]=await Promise.all([Api.call('getInventory'),Api.call('listData','products'),Api.call('listData','locations')]);
+  const pmap=new Map(products.map(x=>[x.id,x])),lmap=new Map(locations.map(x=>[x.id,x]));
+  const body='<div class="form-row"><label class="field"><span>Tanggal Opname *</span><input id="opDate" type="date" value="'+todayISO()+'"/></label><label class="field"><span>Catatan</span><input id="opNotes"/></label></div><p class="chip">Masukkan hasil fisik hanya untuk item yang dihitung. Opname tidak mengubah saldo.</p><br/><div class="detail-lines"><table><thead><tr><th>SKU / Produk</th><th>Lokasi</th><th class="num">Stok Sistem (tersedia)</th><th class="num">Stok Fisik</th><th>Catatan</th></tr></thead><tbody id="opLines"></tbody></table></div>';
+  openModal({title:'Stock Opname',body,wide:true,saveText:'Simpan Hasil Opname',onSave:async()=>{
+    const items=$$('.op-row').map(tr=>({product_id:tr.dataset.product,location_id:tr.dataset.location,system_qty:num(tr.dataset.system),physical_qty:$('.op-physical',tr).value===''?null:num($('.op-physical',tr).value),notes:$('.op-note',tr).value})).filter(x=>x.physical_qty!==null);
+    if(!items.length)throw new Error('Isi stok fisik untuk setidaknya satu baris.');
+    await Api.call('createOpname',{opname_date:$('#opDate').value,notes:$('#opNotes').value,items,idempotency_key:idempotencyKey});closeModal();toast('Stock opname disimpan. Saldo stok tidak berubah.');await route();
+  }});
+  const tbody=$('#opLines');
+  inv.forEach(x=>{const p=pmap.get(x.product_id)||{},l=lmap.get(x.location_id)||{};const system=num(x.available);const tr=document.createElement('tr');tr.className='op-row';tr.dataset.product=x.product_id;tr.dataset.location=x.location_id;tr.dataset.system=system;tr.innerHTML='<td><span class="mono">'+esc(p.sku||'')+'</span><br/>'+esc(p.name||'')+'</td><td>'+esc(l.code||'-')+'</td><td class="num">'+fmtNum(system)+'</td><td><input class="op-physical" type="number" min="0" step="0.001" placeholder="—" style="width:100px"/></td><td><input class="op-note" placeholder="Catatan" style="width:100%"/></td>';tbody.appendChild(tr)});
+  if(!inv.length)tbody.innerHTML='<tr><td colspan="5"><div class="empty">Belum ada stok untuk dihitung.</div></td></tr>';
+}
+async function renderAdjustments(c){
+  const [rows,opnames,details,products]=await Promise.all([Api.call('listData','stock_adjustments'),Api.call('listData','stock_opname'),Api.call('listData','stock_opname_details'),Api.call('listData','products')]);
+  const opMap=new Map(opnames.map(x=>[x.id,x.opname_number])),dMap=new Map(details.map(x=>[x.id,x])),pMap=new Map(products.map(x=>[x.id,x]));
+  c.innerHTML='<div class="card"><div class="toolbar"><div class="search-box"><input id="tblSearch" placeholder="Cari adjustment / referensi opname…"/></div><span class="spacer"></span><button class="btn btn-primary" id="btnAdj">＋ Ajukan Adjustment</button></div><div id="adjTable"></div></div>';
+  const actions=[];
+  if(can(['Admin','Supervisor'])){
+    actions.push({label:'Setujui',cls:'',visible:r=>r.status==='Pending',onClick:async r=>{if(!await confirmBox('Setujui adjustment '+r.adjustment_number+'? Saldo stok akan berubah dan dicatat di Stock Movements.'))return;try{await Api.call('reviewAdjustment',r.id,'Approved','');toast('Adjustment disetujui.');await renderAdjustments(c)}catch(e){toast(e.message,'error')}}});
+    actions.push({label:'Tolak',cls:'btn-danger',visible:r=>r.status==='Pending',onClick:async r=>{const reason=prompt('Alasan penolakan:');if(reason===null)return;try{await Api.call('reviewAdjustment',r.id,'Rejected',reason);toast('Adjustment ditolak.');await renderAdjustments(c)}catch(e){toast(e.message,'error')}}});
+  }
+  mountTable($('#adjTable'),{rows,searchKeys:['adjustment_number','status','reason'],columns:[{label:'Nomor Adjustment',render:r=>'<span class="mono"><b>'+esc(r.adjustment_number)+'</b></span>'},{label:'Opname',render:r=>esc(opMap.get(r.opname_id)||'-')},{label:'SKU',render:r=>{const d=dMap.get(r.opname_detail_id)||{};return '<span class="mono">'+esc(pMap.get(d.product_id)?.sku||'-')+'</span>'}},{label:'Selisih',num:true,render:r=>'<b>'+fmtNum(r.difference)+'</b>'},{label:'Alasan',key:'reason'},{label:'Diajukan',render:r=>esc(r.created_by)+' · '+fmtDate(r.created_at)},{label:'Persetujuan',render:r=>r.reviewed_by?esc(r.reviewed_by)+' · '+fmtDate(r.reviewed_at):'-'},{label:'Status',render:r=>badge(r.status)}],actions});
+  $('#btnAdj').addEventListener('click',()=>openAdjustmentModal(opnames,details,products,rows));
+}
+async function openAdjustmentModal(opnames,details,products,adjustments){
+  const used=new Set(adjustments.filter(x=>x.status!=='Rejected').map(x=>x.opname_detail_id));
+  const eligible=details.filter(d=>Math.abs(num(d.difference))>0.000001&&!used.has(d.id));
+  const opt=eligible.map(d=>{const op=opnames.find(o=>o.id===d.opname_id),p=products.find(x=>x.id===d.product_id)||{};return {value:d.id,label:(op?.opname_number||'')+' · '+p.sku+' · Selisih '+fmtNum(d.difference)}});
+  const fields=[{key:'opname_detail_id',label:'Baris Stock Opname',type:'select',required:true,options:opt},{key:'reason',label:'Alasan Adjustment',type:'textarea',required:true}];
+  simpleFormModal('Ajukan Stock Adjustment (menunggu persetujuan)',fields,async data=>{await Api.call('createAdjustment',data.opname_detail_id,data.reason);toast('Adjustment diajukan dan menunggu persetujuan supervisor.');await route()},true);
+}
+
+/* ---------------- Users & Access Control ---------------- */
+async function renderUsers(c){
+  const rows=await Api.call('listData','users');
+  c.innerHTML='<div class="card"><div class="toolbar"><div class="search-box"><input id="tblSearch" placeholder="Cari username / nama…"/></div><span class="spacer"></span><button class="btn btn-primary" id="btnUser">＋ Tambah Pengguna</button></div><div class="chip">Hak akses berbasis peran. Password tidak ditampilkan kembali setelah disimpan. Ubah semua password bawaan sebelum penggunaan operasional.</div><br/><div id="userTable"></div></div>';
+  mountTable($('#userTable'),{rows,searchKeys:['username','name','role'],columns:[{label:'Username',render:r=>'<span class="mono"><b>'+esc(r.username)+'</b></span>'},{label:'Nama Lengkap',key:'name'},{label:'Peran',render:r=>'<span class="badge '+(r.role==='Admin'?'b-violet':r.role==='Supervisor'?'b-blue':r.role==='QC'?'b-amber':'b-gray')+'">'+esc(r.role)+'</span>'},{label:'Status',render:r=>badge(r.active===false||String(r.active)==='false'?'Nonaktif':'Active')},{label:'Dibuat',render:r=>fmtDate(r.created_at)}],actions:[{label:'Edit',onClick:r=>openUserForm(r)},{label:'Aktif/Nonaktif',cls:'btn-ghost',onClick:async r=>{try{await Api.call('saveUser',{...r,active:!(r.active===false||String(r.active)==='false')});toast('Status pengguna diperbarui.');await renderUsers(c)}catch(e){toast(e.message,'error')}}}]});
+  $('#btnUser').addEventListener('click',()=>openUserForm(null));
+}
+function openUserForm(row){
+  const fields=[{key:'username',label:'Username',required:true,value:row&&row.username},{key:'name',label:'Nama Lengkap',required:true,value:row&&row.name},{key:'role',label:'Peran',type:'select',required:true,value:row&&row.role,options:[{value:'Admin',label:'Admin'},{value:'Supervisor',label:'Supervisor'},{value:'Staff Gudang',label:'Staff Gudang'},{value:'QC',label:'QC'}]},{key:'password',label:row?'Password Baru (kosongkan jika tidak diubah)':'Password',type:'password',required:!row},{key:'active',label:'Status',type:'select',value:row?String(row.active):'true',options:[{value:'true',label:'Aktif'},{value:'false',label:'Nonaktif'}]}];
+  simpleFormModal(row?'Edit Pengguna':'Tambah Pengguna',fields,async data=>{data.active=String(data.active)!=='false';await Api.call('saveUser',{...(row||{}),...data});toast('Pengguna berhasil disimpan.');await route()});
+}
+
+/* ---------------- Reports (10 laporan + CSV/PDF) ---------------- */
+const REPORTS=[
+  {id:'current_stock',name:'Laporan Stok Saat Ini',icon:'🏬'},
+  {id:'goods_in',name:'Laporan Barang Masuk',icon:'📥'},
+  {id:'goods_out',name:'Laporan Barang Keluar',icon:'📤'},
+  {id:'stock_card',name:'Kartu Stok per SKU',icon:'📒'},
+  {id:'low_stock',name:'Laporan Stok Minimum',icon:'⚠️'},
+  {id:'damaged',name:'Laporan Barang Rusak',icon:'💔'},
+  {id:'opname_variance',name:'Laporan Selisih Opname',icon:'🔎'},
+  {id:'purchases',name:'Laporan Pembelian',icon:'🧾'},
+  {id:'shipments',name:'Laporan Shipment Import',icon:'🚢'},
+  {id:'transactions',name:'Laporan Histori Transaksi',icon:'📊'}
+];
+async function renderReports(c){
+  c.innerHTML='<div class="grid-3">'+REPORTS.map(r=>'<button class="card report-card" data-report="'+r.id+'" style="text-align:left;border:1px solid var(--line);min-height:112px"><div style="font-size:24px">'+r.icon+'</div><h3 style="margin:8px 0 0">'+esc(r.name)+'</h3><small style="color:var(--muted)">Filter dan ekspor data</small></button>').join('')+'</div><div id="reportPanel" style="margin-top:16px"></div>';
+  $$('[data-report]',c).forEach(b=>b.addEventListener('click',()=>loadReportPanel(b.dataset.report)));
+}
+async function loadReportPanel(reportId){
+  const report=REPORTS.find(x=>x.id===reportId);const p=$('#reportPanel');
+  const [products,categories,suppliers]=await Promise.all([Api.call('listData','products'),Api.call('listData','categories'),Api.call('listData','suppliers')]);
+  p.innerHTML='<div class="card"><div class="report-head"><h3>'+report.icon+' '+esc(report.name)+'</h3><span class="spacer"></span><button class="btn btn-sm" id="btnXLSX">⬇ Excel (.xlsx)</button><button class="btn btn-sm" id="btnCSV">CSV</button><button class="btn btn-sm" id="btnPDF">🖨 Cetak / PDF</button></div><div class="filter-bar"><label class="field"><span>Dari tanggal</span><input id="repFrom" type="date"/></label><label class="field"><span>Sampai tanggal</span><input id="repTo" type="date" value="'+todayISO()+'"/></label><label class="field"><span>SKU</span><select id="repProduct"><option value="">Semua SKU</option>'+products.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.sku+' — '+x.name)+'</option>').join('')+'</select></label><label class="field"><span>Kategori</span><select id="repCategory"><option value="">Semua kategori</option>'+categories.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+'</option>').join('')+'</select></label><label class="field"><span>Supplier</span><select id="repSupplier"><option value="">Semua supplier</option>'+suppliers.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+'</option>').join('')+'</select></label><button class="btn btn-primary" id="btnReportRun">Tampilkan</button></div><div id="reportMeta" class="chip">Klik Tampilkan untuk memuat laporan.</div><br/><div id="reportTable"></div></div>';
+  let reportData={columns:[],rows:[]};
+  async function run(){const filters={date_from:$('#repFrom').value,date_to:$('#repTo').value,product_id:$('#repProduct').value,category_id:$('#repCategory').value,supplier_id:$('#repSupplier').value};reportData=await Api.call('getReport',reportId,filters);$('#reportMeta').textContent=reportData.rows.length+' baris · data transaksi valid · diperbarui '+new Date().toLocaleTimeString('id-ID');mountTable($('#reportTable'),{rows:reportData.rows,searchKeys:reportData.columns.map(x=>x.key),columns:reportData.columns.map(x=>({label:x.label,key:x.key,num:x.type==='number',render:x.type==='number'?r=>fmtNum(r[x.key]):undefined})),pageSize:15});}
+  $('#btnReportRun').addEventListener('click',run);
+  $('#btnXLSX').addEventListener('click',()=>downloadXlsx(report.name,reportData));
+  $('#btnCSV').addEventListener('click',()=>downloadCsv(report.name,reportData));
+  $('#btnPDF').addEventListener('click',()=>{document.title='Import WMS · '+report.name;window.print()});
+  await run();
+}
+function downloadCsv(name,data){
+  if(!data.columns.length){toast('Jalankan laporan terlebih dahulu.','error');return}
+  const quote=v=>{let s=String(v==null?'':v);if(typeof v==='string'&&/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+  const lines=[data.columns.map(x=>quote(x.label)).join(','),...data.rows.map(r=>data.columns.map(x=>quote(r[x.key])).join(','))];
+  const blob=new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'-'+todayISO()+'.csv';a.click();URL.revokeObjectURL(url);toast('CSV berhasil diunduh.');
+}
+function downloadXlsx(name,data){
+  if(!data.columns.length){toast('Jalankan laporan terlebih dahulu.','error');return}
+  const xmlEsc=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
+  const colName=n=>{let s='';for(n++;n;n=Math.floor((n-1)/26))s=String.fromCharCode(65+(n-1)%26)+s;return s};
+  const rowXml=(values,rowNum,isHeader)=>'<row r="'+rowNum+'">'+values.map((v,i)=>{
+    const ref=colName(i)+rowNum,style=isHeader?' s="1"':'';
+    if(!isHeader&&typeof v==='number'&&Number.isFinite(v))return '<c r="'+ref+'" t="n"><v>'+v+'</v></c>';
+    const text=String(v==null?'':v).slice(0,32767);
+    return '<c r="'+ref+'" t="inlineStr"'+style+'><is><t xml:space="preserve">'+xmlEsc(text)+'</t></is></c>';
+  }).join('')+'</row>';
+  const sheetRows=[rowXml(data.columns.map(x=>x.label),1,true)].concat(data.rows.map((r,i)=>rowXml(data.columns.map(x=>r[x.key]),i+2,false))).join('');
+  const widths=data.columns.map((_,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="20" customWidth="1"/>').join('');
+  const files={
+    '[Content_Types].xml':'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
+    '_rels/.rels':'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+    'xl/workbook.xml':'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Laporan" sheetId="1" r:id="rId1"/></sheets></workbook>',
+    'xl/_rels/workbook.xml.rels':'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
+    'xl/styles.xml':'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/><family val="2"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/><family val="2"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0B2545"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
+    'xl/worksheets/sheet1.xml':'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>'+widths+'</cols><sheetData>'+sheetRows+'</sheetData><autoFilter ref="A1:'+colName(data.columns.length-1)+Math.max(1,data.rows.length+1)+'"/><pageMargins left="0.25" right="0.25" top="0.5" bottom="0.5" header="0.2" footer="0.2"/></worksheet>'
+  };
+  const blob=zipStoreXlsx_(files);const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'-'+todayISO()+'.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('File Excel .xlsx berhasil dibuat.');
+}
+function zipStoreXlsx_(files){
+  const encoder=new TextEncoder(),parts=[],central=[];let offset=0;const crcTable=zipCrcTable_();
+  const u16=(v)=>{const a=new Uint8Array(2);new DataView(a.buffer).setUint16(0,v,true);return a};
+  const u32=(v)=>{const a=new Uint8Array(4);new DataView(a.buffer).setUint32(0,v>>>0,true);return a};
+  const join=arr=>{const size=arr.reduce((n,x)=>n+x.length,0),out=new Uint8Array(size);let at=0;arr.forEach(x=>{out.set(x,at);at+=x.length});return out};
+  const crc=data=>{let c=0xffffffff;for(let i=0;i<data.length;i++)c=crcTable[(c^data[i])&255]^(c>>>8);return (c^0xffffffff)>>>0};
+  Object.keys(files).forEach(path=>{
+    const name=encoder.encode(path),data=encoder.encode(files[path]),sum=crc(data);
+    const local=join([u32(0x04034b50),u16(20),u16(0),u16(0),u16(0),u16(0),u32(sum),u32(data.length),u32(data.length),u16(name.length),u16(0),name,data]);
+    parts.push(local);
+    const directory=join([u32(0x02014b50),u16(20),u16(20),u16(0),u16(0),u16(0),u16(0),u32(sum),u32(data.length),u32(data.length),u16(name.length),u16(0),u16(0),u16(0),u16(0),u32(0),u32(offset),name]);
+    central.push(directory);offset+=local.length;
+  });
+  const centralBytes=join(central),end=join([u32(0x06054b50),u16(0),u16(0),u16(central.length),u16(central.length),u32(centralBytes.length),u32(offset),u16(0)]);
+  return new Blob(parts.concat([centralBytes,end]),{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+function zipCrcTable_(){const table=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=(c&1)?(0xedb88320^(c>>>1)):(c>>>1);table[n]=c>>>0;}return table;}
+</script>
