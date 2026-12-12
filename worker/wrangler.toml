@@ -6,5 +6,5 @@ workers_dev = true
 [vars]
 # Replace both values before deploy. ALLOWED_ORIGINS is a comma-separated list
 # of exact origins (scheme + host; no repository path or trailing slash).
-GAS_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbyMeRDPDqOv3OgJ4VCGBY2MzdeCgcl8RbYDAvtfJbTT3ItypUnQyvs2ZPdqPgdQEKm6gg/exec"
+GAS_WEBAPP_URL = "https://script.google.com/macros/s/AKfycbzWQ0X5JjVszgP0m45lV0rmWnxPl_VtKrvn9YVblkNR18er_oOHDauao54RR3Ebq4yCkA/exec"
 ALLOWED_ORIGINS = "https://araystechno.github.io"
